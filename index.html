@@ -451,15 +451,33 @@ QUI.speak=function(q){const supported=!!SR;
  const finish=(sc,given)=>{if(done)return;done=true;const mic=$('#mic');if(mic)mic.remove();const sk=$('#skip');if(sk)sk.remove();finishQ(q,{score:sc,max:1,given,note:sc>=1?'':''},'')};
  $('#skip').onclick=()=>finish(0,'');
  if(!supported){$('#selfok').onclick=()=>finish(1,'(zelf beoordeeld)');$('#selfno').onclick=()=>finish(0,'(zelf beoordeeld)');return}
- let tries=0;$('#mic').onclick=()=>{if(done)return;const mic=$('#mic');const h=$('#heard');try{if(rec)rec.abort()}catch(e){}stopAudio();
-  rec=new SR();rec.lang='fr-FR';rec.interimResults=false;rec.maxAlternatives=5;rec.continuous=false;mic.classList.add('rec');mic.textContent='🎙️ Ik luister … zeg het nu';
-  let got=false;const reset=()=>{mic.classList.remove('rec');mic.textContent='🎤 Probeer opnieuw'};
-  rec.onresult=e=>{got=true;const alts=[...e.results[0]].map(a=>a.transcript);const sc=pronScore(q.say,alts);reset();tries++;
-   if(sc>=.8){h.innerHTML=`<div class="fb ok"><div class="h">✅ Goed uitgesproken!</div><div>Ik hoorde: <b>${esc(alts[0])}</b></div></div>`;finish(tries===1?1:.5,alts[0])}
-   else if(sc>=.6){h.innerHTML=`<div class="fb part"><div class="h">🟡 Bijna!</div><div>Ik hoorde: <b>${esc(alts[0])}</b>. Luister nog eens en probeer opnieuw.</div></div>`}
-   else{h.innerHTML=`<div class="fb bad"><div class="h">❌ Nog niet helemaal</div><div>Ik hoorde: <b>${esc(alts[0])}</b>. Luister nog eens (🐢 langzaam) en probeer opnieuw.</div></div>`;if(tries>=3){h.innerHTML+=`<button class="btn ghost wide" id="giveup">Toch doorgaan</button>`;const g=$('#giveup');if(g)g.onclick=()=>finish(0,alts[0])}}};
-  rec.onerror=e=>{reset();h.innerHTML=`<div class="fb part">${e.error==='not-allowed'||e.error==='service-not-allowed'?'Geen toegang tot de microfoon. Sta de microfoon toe voor deze website (tik op "aA" in de adresbalk → Websiteinstellingen) en controleer of Dictatie aan staat (Instellingen → Algemeen → Toetsenbord).':e.error==='no-speech'?'Ik hoorde niets. Probeer het nog eens, iets luider.':'Dat lukte niet ('+esc(e.error||'fout')+'). Probeer opnieuw.'}</div>`};
-  rec.onend=()=>{if(!got)reset()};try{rec.start()}catch(e){reset()}}};
+ let tries=0,listening=false;
+ const mic0=$('#mic'),h0=$('#heard');
+ const offerSelf=msg=>{h0.innerHTML=`<div class="fb part">${msg}</div><div class="row" style="margin-top:10px"><button class="btn" id="selfok2">👍 Ik zei het goed</button><button class="btn ghost" id="selfno2">Nog niet goed</button></div>`;$('#selfok2').onclick=()=>finish(1,'(zelf beoordeeld)');$('#selfno2').onclick=()=>finish(0,'(zelf beoordeeld)')};
+ mic0.onclick=()=>{if(done)return;
+  if(listening){try{rec.stop()}catch(e){}return}
+  stopAudio();h0.innerHTML='';
+  rec=new SR();rec.lang='fr-FR';rec.interimResults=true;rec.maxAlternatives=5;rec.continuous=false;
+  listening=true;mic0.classList.add('rec');mic0.textContent='⏹ Ik luister … zeg het, tik daarna hier';
+  let got=false,interim='',timer=null;
+  const reset=()=>{listening=false;clearTimeout(timer);mic0.classList.remove('rec');mic0.textContent='🎤 Probeer opnieuw'};
+  const evaluate=alts=>{got=true;reset();tries++;const sc=pronScore(q.say,alts);
+   if(sc>=.8){h0.innerHTML=`<div class="fb ok"><div class="h">✅ Goed uitgesproken!</div><div>Ik hoorde: <b>${esc(alts[0])}</b></div></div>`;finish(tries===1?1:.5,alts[0])}
+   else if(sc>=.6){h0.innerHTML=`<div class="fb part"><div class="h">🟡 Bijna!</div><div>Ik hoorde: <b>${esc(alts[0])}</b>. Luister nog eens en probeer opnieuw.</div></div>`}
+   else{h0.innerHTML=`<div class="fb bad"><div class="h">❌ Nog niet helemaal</div><div>Ik hoorde: <b>${esc(alts[0])}</b>. Luister nog eens (🐢 langzaam) en probeer opnieuw.</div>${tries>=2?'<div class="row" style="margin-top:10px"><button class="btn ghost" id="giveup">Toch doorgaan</button></div>':''}</div>`;const g=$('#giveup');if(g)g.onclick=()=>finish(0,alts[0])}};
+  rec.onresult=e=>{const res=e.results[e.results.length-1];const alts=[...res].map(a=>a.transcript);interim=alts[0]||interim;
+   if(!res.isFinal){h0.innerHTML=`<div class="qsub">Ik hoor: <b>${esc(interim)}</b> …</div>`;return}
+   if(!got)evaluate(alts)};
+  rec.onspeechend=()=>{try{rec.stop()}catch(e){}};
+  rec.onerror=e=>{if(got)return;got=true;reset();const er=e.error;
+   if(er==='not-allowed'||er==='service-not-allowed')offerSelf('Geen toegang tot de microfoon of spraakherkenning. Controleer of Dictatie aan staat (Instellingen → Algemeen → Toetsenbord) en dat de microfoon voor deze website is toegestaan (aA in de adresbalk → Websiteinstellingen). Beoordeel jezelf zolang:');
+   else if(er==='no-speech')h0.innerHTML='<div class="fb part">Ik hoorde niets. Tik op 🎤, wacht even en zeg het dan iets luider.</div>';
+   else if(er!=='aborted')offerSelf('Dat lukte niet ('+esc(er||'fout')+'). Probeer opnieuw of beoordeel jezelf:')};
+  rec.onend=()=>{if(got){reset();return}
+   if(interim){evaluate([interim]);return}
+   got=true;reset();offerSelf('Ik heb niets kunnen verstaan. Tik op 🎤, zeg het woord en tik daarna op de knop om te stoppen. Lukt het niet, beoordeel dan jezelf:')};
+  timer=setTimeout(()=>{try{rec.stop()}catch(e){}},9000);
+  try{rec.start()}catch(e){reset();offerSelf('Starten lukte niet. Beoordeel jezelf:')}}};
 QUI.speak.listenOnly=true;
 
 /* ----- samenvatting ----- */
